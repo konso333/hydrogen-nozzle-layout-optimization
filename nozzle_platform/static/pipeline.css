@@ -4,5 +4,12 @@
 .pipeline-panel th{white-space:nowrap}.pipeline-panel td button{padding:6px 9px;border:1px solid #cbded4;border-radius:6px;background:#f4f9f6;color:#28694f;font-size:11px;cursor:pointer}.pipeline-panel td button:disabled{opacity:.5;cursor:default}
 .pipeline-recovery{font-size:12px;line-height:1.8;color:#805c34;background:#fff8eb;padding:10px;border-radius:6px;margin:10px 0 0}
 .pipeline-files .unverified-file{color:#95512d;background:#fff5eb;border-radius:4px;padding:3px 5px}
+.pipeline-review{margin-top:16px;padding:16px;background:#f7fbf8;border:1px solid #dce8e2;border-radius:10px;line-height:1.65;overflow-wrap:anywhere}
+.pipeline-review h4{margin:0 0 6px;font-size:15px}.pipeline-review p{margin:8px 0}#pipeline-review-status{font-weight:600}
+.pipeline-air-checks .table-wrap{max-height:none}
+.pipeline-air-checks th,.pipeline-air-checks td{padding:8px;white-space:normal}
+.pipeline-air-checks td:nth-child(2),.pipeline-air-checks td:nth-child(3),.pipeline-air-checks td:last-child{white-space:nowrap}
+.pipeline-air-checks td.check-pending{color:#925312}
 @media(min-width:781px){.sidebar{position:sticky;top:0;align-self:start;max-height:calc(100vh - 80px);overflow-y:auto;scrollbar-width:thin}}
 @media(max-width:780px){body{padding-bottom:70px}.pipeline-heading .button{position:fixed;bottom:12px;left:18px;right:18px;width:auto;z-index:20;box-shadow:0 5px 18px #173b4330}.pipeline-jumps a{font-size:12px;padding:7px}.pipeline-panel{scroll-margin-top:12px}}
+@media(max-width:780px){.pipeline-panel:has(#pipeline-review:not([hidden])) .pipeline-heading .button{position:static;width:100%;box-shadow:none}}

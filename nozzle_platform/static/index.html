@@ -11,7 +11,8 @@
   <link rel="stylesheet" href="/design_assist.css">
   <link rel="stylesheet" href="/geometry_workspace.css">
   <link rel="stylesheet" href="/beginner.css">
-  <script src="/viewer.js" defer></script><script src="/domain.js" defer></script><script src="/simulation.js" defer></script><script src="/study.js" defer></script><script src="/pipeline.js" defer></script><script src="/presets.js" defer></script><script src="/design_assist.js" defer></script><script src="/geometry_workspace.js" defer></script><script src="/beginner.js" defer></script><script src="/app.js" defer></script>
+  <link rel="stylesheet" href="/external_meshes.css">
+  <script src="/viewer.js" defer></script><script src="/domain.js" defer></script><script src="/simulation.js" defer></script><script src="/study.js" defer></script><script src="/pipeline.js" defer></script><script src="/presets.js" defer></script><script src="/design_assist.js" defer></script><script src="/geometry_workspace.js" defer></script><script src="/beginner.js" defer></script><script src="/projects.js" defer></script><script src="/external_meshes.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -36,14 +37,31 @@
           </details>
           <details id="preset-details" class="preset-box" open><summary>工况预设与配置检查</summary>
             <label for="preset-select">已保存的整套配置</label><select id="preset-select"><option value="">暂无预设</option></select>
-            <button id="preset-load" type="button" class="button secondary">载入所选预设</button>
-            <p class="hint" id="preset-note">预设绑定具体 STEP 和参考坐标。载入只填入参数，不启动求解；供气模板需重新确认。</p>
+            <button id="preset-load" type="button" class="button secondary">载入整套预设（替换排布参数）</button>
+            <p class="hint" id="preset-note">整套载入会替换模型和排布参数；保留当前排布请用下方按钮。操作只填入参数，不启动求解；供气模板需重新确认。</p>
+            <button id="preset-apply" type="button" class="button secondary" disabled>保留排布，套用单方案工况</button>
+            <p class="hint" id="preset-apply-note">先生成或载入一份排布。</p>
             <details id="preset-backup"><summary>保存与备份</summary><label for="preset-name">新预设名称</label><input id="preset-name" type="text" maxlength="60" placeholder="例如：B0 双喷嘴冷流">
               <button id="preset-save" type="button" class="button secondary">保存当前整套参数</button>
               <div class="preset-actions"><button id="preset-export" type="button" class="button secondary">导出参数 JSON</button><button id="preset-import" type="button" class="button secondary">导入参数 JSON</button></div>
               <input id="preset-file" type="file" accept=".json,application/json" hidden><p class="hint">参数 JSON 不包含实体；在另一台电脑使用时，先导入相同的 STEP。</p>
             </details>
             <button id="preset-check" type="button" class="button dark">检查参数与资源</button><div id="preset-check-result" role="status" hidden></div>
+          </details>
+          <details id="project-details" class="preset-box" open><summary>工程保存与恢复</summary>
+            <p class="hint">把当前原排布与工况一起保存在本机，刷新或重启后可恢复。适用于本版 1～25 个喷嘴的仿真配置；保存不代表预检或求解通过。</p>
+            <label for="project-select">已保存工程</label><select id="project-select"><option value="">暂无工程</option></select>
+            <button id="project-load" class="button secondary" type="button" disabled>载入工程（替换当前配置）</button>
+            <div class="preset-actions">
+              <button id="project-export" class="button secondary" type="button" disabled>导出所选工程</button>
+              <button id="project-import" class="button secondary" type="button">导入工程包</button>
+            </div>
+            <input id="project-file" type="file" accept=".zip,application/zip" hidden>
+            <p class="hint">工程包包含模型、排布和已保存工况，限 20 MB。导入后需从列表载入。</p>
+            <button id="project-refresh" class="button secondary" type="button">刷新工程列表</button><p id="project-catalog-note" class="hint"></p>
+            <label for="project-name">保存为工程名称</label><input id="project-name" type="text" maxlength="60" placeholder="例如 B0 十一喷嘴空气冷流">
+            <button id="project-save" class="button dark" type="button" disabled>保存当前排布与工况</button>
+            <p id="project-current" class="hint" role="status">尚未保存当前工程。恢复后需重新确认供气模板。</p>
           </details>
         </section>
         <section class="form-section">
@@ -194,16 +212,61 @@
       <section id="geometry-library" class="geometry-panel" aria-label="几何方案库"><div class="geometry-panel-heading"><h3>几何方案库</h3><div class="geometry-library-tools"><button id="geometry-library-import" class="button secondary" type="button">导入记录包</button><button id="geometry-library-refresh" class="button secondary" type="button">刷新方案库</button></div></div><input id="geometry-library-file" type="file" accept=".zip,application/zip" hidden><p class="hint">保存的是当前几何坐标、模型来源及调整记录。导出的记录包可在另一台已安装平台的电脑导入，重启后仍可载入。</p><div class="geometry-save-controls"><label for="geometry-save-name">当前方案名称<input id="geometry-save-name" maxlength="60" placeholder="例如 B0 扇形20喷嘴"></label><button id="geometry-library-save" class="button dark" type="button" disabled>保存当前几何方案</button></div><p id="geometry-library-note" role="status"></p><p class="hint">勾选 2～4 条记录，可比较不同数量或排列；条件差异会单独提示。</p><button id="geometry-library-compare" class="button secondary" type="button" disabled>比较所选方案</button><div id="geometry-library-rows" class="geometry-library-rows"></div></section>
       <section id="geometry-saved-comparison" class="geometry-panel" hidden aria-label="已保存方案比较"><div class="geometry-panel-heading"><h3>已保存方案比较</h3><button id="geometry-saved-export" class="button secondary" type="button" disabled>导出所选比较包</button></div><p id="geometry-saved-note" role="status"></p><p class="hint">各图按各自安装区域缩放，尺寸请以表中数值为准。表格可上下或左右滚动。单喷嘴的中心距和净间隙显示为“—”。</p><div id="geometry-saved-cards" class="geometry-candidates"></div><div class="table-wrap"><table id="geometry-saved-table"></table></div></section>
       <section class="pipeline-panel" id="pipeline-panel" aria-label="一键运行与方案结果">
-        <div class="pipeline-heading"><div><span class="eyebrow">AUTOMATED WORKFLOW</span><h3>配置一次，程序依次完成</h3><p id="pipeline-ready">载入模型并确认供气模板后可运行。</p></div><button id="run-pipeline" class="button primary" type="button" disabled>一键运行 ↗</button></div>
+        <div class="pipeline-heading"><div><h3>自动仿真</h3><p id="pipeline-ready">载入模型后可检查并预览任务。</p></div><button id="run-pipeline" class="button primary" type="button" disabled>检查并预览 ↗</button></div>
+        <section id="pipeline-review" class="pipeline-review" aria-labelledby="pipeline-review-heading" hidden>
+          <h4 id="pipeline-review-heading" tabindex="-1">提交前核对</h4>
+          <p id="pipeline-review-plan"></p>
+          <div id="pipeline-review-checks"></div>
+          <p id="pipeline-review-status" role="status"></p>
+          <button id="pipeline-confirm-run" class="button dark" type="button" disabled>确认并启动仿真 ↗</button>
+        </section>
         <p class="pipeline-scope">当前几何模板下每方案最多 25 个喷嘴。首版提供定温空气冷流，氢气／空气保留为实验模板；实际采用的模型、物性及收敛状态随结果导出。未验证的参数范围不用于正式性能排名。</p>
         <div class="pipeline-history"><label for="pipeline-history">运行记录</label><select id="pipeline-history"><option value="">暂无运行记录</option></select><button id="pipeline-refresh" type="button" class="button secondary">刷新</button></div>
         <div id="pipeline-result" hidden>
-          <div class="pipeline-progress"><strong id="pipeline-message" role="status" aria-live="polite"></strong><div><button id="pipeline-stop" class="button secondary" type="button" hidden>停止运行</button><button id="pipeline-export" class="button dark" type="button" disabled>导出本次结果 ↓</button></div></div>
+          <div class="pipeline-progress"><strong id="pipeline-message" role="status" aria-live="polite"></strong><div><button id="pipeline-stop" class="button secondary" type="button" hidden>停止运行</button><button id="pipeline-restore" class="button secondary" type="button" disabled>恢复本次配置</button><button id="pipeline-export" class="button dark" type="button" disabled>导出本次结果 ↓</button></div></div>
+          <p id="pipeline-restore-note" class="hint"></p>
           <div id="pipeline-stages"></div><p id="pipeline-rule" class="hint"></p>
           <div class="table-wrap"><table><thead><tr><th>方案</th><th>N／排列</th><th>安装面积 / mm²</th><th>实际热输入 / kW</th><th>空气总流量 / kg·s⁻¹</th><th>燃料总压差 / Pa</th><th>空气总压差 / Pa</th><th>状态</th><th>装配</th></tr></thead><tbody id="pipeline-rows"></tbody></table></div>
           <div class="pipeline-map-controls"><label>查看方案<select id="pipeline-map-case"></select></label><label>物理量<select id="pipeline-map-field"><option value="speed">速度大小 / m·s⁻¹</option><option value="pressure">静表压 / Pa</option><option value="temperature">温度 / K</option><option value="h2">氢质量分数</option></select></label></div>
           <p id="pipeline-map-note" class="hint">尚未生成仿真场图。</p><img id="pipeline-map" class="pipeline-map" alt="实际保存场截面图" hidden>
           <details><summary>本次已生成文件</summary><div id="pipeline-files" class="pipeline-files"></div></details>
+        </div>
+      </section>
+      <section id="external-mesh-panel" class="external-mesh-panel" aria-label="外部 Fluent 网格导入与边界对应">
+        <div class="external-mesh-heading">
+          <div>
+            <h3>外部 Fluent 网格核验与边界对应</h3>
+            <p>登记本机 .msh.h5 / .cas.h5 网格文件，只读核验单元数、面区与拓扑指纹，并为边界面区绑定平台角色。</p>
+          </div>
+          <button id="external-mesh-refresh" type="button" class="button secondary">刷新列表</button>
+        </div>
+        <div class="external-mesh-import-grid">
+          <label for="external-mesh-path">本机网格绝对路径（.msh.h5 / .cas.h5）<input id="external-mesh-path" type="text" placeholder="例如：D:\项目\大创赛\模型\11.5\fluid-modified.msh.h5"></label>
+          <label for="external-mesh-name">记录名称（可选）<input id="external-mesh-name" type="text" maxlength="80" placeholder="例如：11.5 同学网格"></label>
+          <label for="external-mesh-notes">备注（可选）<input id="external-mesh-notes" type="text" maxlength="400" placeholder="来源与网格说明"></label>
+          <button id="external-mesh-import" type="button" class="button dark">导入并核验</button>
+        </div>
+        <div class="external-mesh-selector">
+          <label for="external-mesh-select">已登记外部网格</label>
+          <select id="external-mesh-select"><option value="">暂无已登记的外部网格</option></select>
+        </div>
+        <p id="external-mesh-status" class="external-mesh-status" role="status" aria-live="polite"></p>
+        <div id="external-mesh-detail" hidden>
+          <div id="external-mesh-summary" class="external-mesh-summary-grid"></div>
+          <p id="external-mesh-meta" class="external-mesh-meta"></p>
+          <div class="external-mesh-table-wrap">
+            <table>
+              <thead>
+                <tr><th>Zone ID</th><th>面区名称</th><th>Fluent 类型</th><th>面数</th><th>平台边界角色</th><th>备注</th></tr>
+              </thead>
+              <tbody id="external-mesh-zones"></tbody>
+            </table>
+          </div>
+          <div class="external-mesh-actions">
+            <span class="hint">仅列非内部边界面区；入口与出口默认保持“待确认”，需由用户核对后指定。</span>
+            <button id="external-mesh-save" type="button" class="button dark" disabled>保存边界对应</button>
+          </div>
+          <p id="external-mesh-scope" class="external-mesh-scope"></p>
         </div>
       </section>
       <section class="viewer-card">

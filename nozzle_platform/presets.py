@@ -98,7 +98,7 @@ class PresetStore:
     def summary(self,key,document):
         return dict(preset_id=key,name=document['name'],model_name=document['model_reference']['name'],
             N=document['request']['design']['N'],family=document['request']['design']['family'],
-            source_sha256=document['model_reference']['source_sha256'],builtin=key in self.builtin_ids,physical_model=document['request']['flow'].get('physical_model','h2-air'),
+            source_sha256=document['model_reference']['source_sha256'],model_id=document['request']['design']['model_id'],builtin=key in self.builtin_ids,physical_model=document['request']['flow'].get('physical_model','h2-air'),
             available=True,scientific_eligible=False)
 
     def catalog(self):
@@ -130,6 +130,36 @@ class PresetStore:
         document=settings(document);sha=document['model_reference']['source_sha256'];source=self.models.root/(sha+'.step')
         if not source.is_file():raise ValueError('请先导入与预设匹配的 STEP 模型（SHA-256 '+sha[:12]+'…）；参数文件不包含模型实体。')
         return self._store(document,source)
+
+    def apply_to_scheme(self,payload,designs):
+        """Copy a compatible profile into a single-case request; never load CAD."""
+        from nozzle_platform.geometry_records import verify_scheme
+        if not isinstance(payload,dict) or set(payload)!={'preset_id','scheme_id','current_design'}:
+            raise ValueError('套用工况需要预设编号、当前排布编号与完整设计参数。')
+        scheme=copy.deepcopy(designs.get(payload['scheme_id']))
+        verify_scheme(scheme)
+        if payload['current_design']!=scheme['request']:
+            raise ValueError('当前几何参数已改变，请重新生成或载入排布后再套用工况。')
+        if scheme['request']['N']>25:
+            raise ValueError('当前排布超过本版 25 个喷嘴的仿真上限，可继续几何设计。')
+        document=self.read(payload['preset_id'])
+        if document['request']['design']['model_id']!=scheme['request']['model_id']:
+            raise ValueError('预设与当前排布的 STEP、轴线或参考点不一致，请选择匹配的预设；当前排布保留。')
+        model=self.models.get(scheme['request']['model_id'])
+        source=self.models.root/(model['source_id']+'.step')
+        if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest()!=model['source_id']:
+            raise ValueError('当前模型源文件缺失或哈希改变，请重新导入。')
+        verify_scheme(dict(scheme,model={k:v for k,v in model.items() if k not in {'vertices','triangles'}}))
+        request=copy.deepcopy(document['request'])
+        request['design']=copy.deepcopy(scheme['request'])
+        request['selected_scheme_id']=scheme['scheme_id']
+        request['comparison']=dict(basis='single',cases=[],fuel_lhv_MJ_kg=request['comparison']['fuel_lhv_MJ_kg'])
+        request['domain']['template_confirmed']=True
+        request=normalize(request);request.pop('cases')
+        request['domain']['template_confirmed']=False
+        return dict(preset=self.summary(payload['preset_id'],document),request=request,
+                    coordinates_preserved=True,solver_started=False,
+                    note='已保留当前排布，只套用单方案腔体、网格、工况和截面；附加比较与热输入目标未套用。请重新核对供气模板并检查参数。')
 
     def export(self,key):
         self.read(key);return self._folder(key)/'preset.json'

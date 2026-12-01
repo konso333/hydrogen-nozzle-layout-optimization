@@ -5,6 +5,9 @@ function presetAvailability(){
  for(const id of ["preset-select","preset-name","preset-import"])$(id).disabled=state.busy;
  for(const id of ["preset-load","preset-export"])$(id).disabled=state.busy||!selected?.available;
  for(const id of ["preset-save","preset-check"])$(id).disabled=state.busy||!state.model;
+ const applyReason=state.geometryOnly?"请在仿真工作台套用工况。":!state.scheme?"先生成或载入一份排布。":state.scheme.request.N>25?"当前排布超过 25 个喷嘴的仿真上限。":!selected?.available?"先选择一份可用预设。":selected.model_id!==state.model?.model_id?"所选预设与当前模型或参考点不同，请换一份匹配的预设。":"保留当前数量、区域和原坐标，只套用腔体、网格、工况及截面。按单方案配置，附加比较和热输入目标不套用；请重新核对供气。";
+ $("preset-apply").disabled=state.busy||state.geometryOnly||!state.scheme||state.scheme.request.N>25||!selected?.available||selected.model_id!==state.model?.model_id;
+ $("preset-apply-note").textContent=applyReason;
  for(const button of document.querySelectorAll(".preset-field-link"))button.disabled=state.busy;
 }
 async function refreshPresets(selected){
@@ -19,7 +22,9 @@ function presetValue(id,value){
  const input=$(id);if(input.tagName==="SELECT"&&![...input.options].some(o=>o.value===String(value))){const option=document.createElement("option");option.value=String(value);option.textContent=String(value)+"（预设值）";input.append(option);}
  if(input.type==="checkbox")input.checked=!!value;else input.value=value;
 }
-function applyPreset(request){
+function applyPreset(request,{preserveGeometry=false}={}){
+ if(preserveGeometry&&(!state.scheme||Object.entries(state.scheme.request).some(([key,value])=>request.design[key]!==value)||request.selected_scheme_id!==state.scheme.scheme_id))throw Error("当前排布已改变，工况未套用，请重新选择。");
+ invalidateProjectAddress();
  presetValue("flow-physics",request.flow.physical_model||"h2-air");
  presetValue("flow-species-control",request.flow.species_solver_control||"standard");
  const maps={design:{N:"count",family:"family",region:"region",radius_mm:"radius",start_angle_deg:"start-angle",sweep_angle_deg:"sweep-angle",diameter_mm:"diameter",edge_gap_mm:"gap",wall_clearance_mm:"wall",spacing_mode:"spacing-mode",spacing_mm:"spacing",rotation_deg:"rotation"},
@@ -34,7 +39,21 @@ function applyPreset(request){
  for(let i=0;i<cases.length;i++){presetValue("pipeline-n"+(i+2),cases[i].N);presetValue("pipeline-family"+(i+2),cases[i].family);}
  $("template-confirmed").checked=false;$("sector-fields").hidden=request.design.region!=="sector";$("manual-fields").hidden=request.design.spacing_mode!=="manual";
  $("spacing").parentElement.hidden=!["honeycomb","rectangular"].includes(request.design.family);
- $("preset-check-result").hidden=true;invalidate();updateMeshMethod();availability();
+ $("preset-check-result").hidden=true;
+ if(preserveGeometry){invalidateDomain();state.selectedGeometry=state.scheme.scheme_id;}else invalidate();
+ updateMeshMethod();availability();
+}
+async function applyPresetToCurrentScheme(){
+ if(state.busy||!state.scheme)return;
+ const current=state.scheme;
+ busy(true,"正在核对预设与当前排布…");
+ try{
+  const data=await api("/api/preset-apply-to-scheme",{preset_id:$("preset-select").value,scheme_id:current.scheme_id,current_design:parameters()});
+  if(state.scheme!==current)throw Error("当前排布已改变，请重新套用工况。");
+  applyPreset(data.request,{preserveGeometry:true});
+  $("preset-note").textContent=`已为当前 ${current.request.N} 个喷嘴套用“${data.preset.name}”。`+data.note;
+  notice("单方案工况已套用，模型、排布坐标和调整记录保持。请核对供气模板，并点击「检查参数与资源」；尚未启动仿真。");
+ }catch(e){notice(e.message,"error");}finally{busy(false);}
 }
 async function loadPreset(){
  if(state.busy)return;busy(true,"正在恢复预设模型与参数…");
@@ -84,19 +103,30 @@ function addPreflightFieldLinks(parent,fields){
  }
  if(links.childElementCount)parent.append(links);
 }
-function displayPreflight(result){
- const box=$("preset-check-result");box.hidden=false;box.replaceChildren();
+function displayPreflight(result,box=$("preset-check-result")){
+ box.hidden=false;box.replaceChildren();
  for(const row of result.cases){
   const item=document.createElement("div");
   item.className="preset-check-row"+(row.parameters_valid?" ready":"");
   const issues=Array.isArray(row.issues)?row.issues:[];
-  item.textContent=`方案 ${row.index} · N=${row.N} · `+(issues.length?"请核对以下参数":row.message);
+  const savedCoordinates=row.coordinates_preserved?"沿用保存的坐标 · ":"";
+  item.textContent=`方案 ${row.index} · ${row.N} 喷嘴 · ${familyNames[row.family]} · `+savedCoordinates+(issues.length?"请核对以下参数":row.message);
   for(const issue of issues){
    const detail=document.createElement("div");
    detail.className="preset-issue";
    const message=document.createElement("p");
    message.textContent=issue.message;
    detail.append(message);
+   if(Array.isArray(issue.details)&&issue.details.length){
+    const list=document.createElement("ul");
+    list.className="preset-issue-details";
+    for(const line of issue.details){
+     const item=document.createElement("li");
+     item.textContent=line;
+     list.append(item);
+    }
+    detail.append(list);
+   }
    addPreflightFieldLinks(detail,Array.isArray(issue.fields)?issue.fields:[]);
    item.append(detail);
   }
@@ -109,6 +139,7 @@ function displayPreflight(result){
 function initializePresets(){
  $("preset-select").addEventListener("change",()=>{presetAvailability();const p=presetState.items.find(p=>p.preset_id===$("preset-select").value);if(p&&!p.available)$("preset-note").textContent=p.error;});
  $("preset-load").addEventListener("click",loadPreset);
+ $("preset-apply").addEventListener("click",applyPresetToCurrentScheme);
  $("preset-save").addEventListener("click",async()=>{try{const request=pipelineRequest({useDisplayedGeometry:false}),name=$("preset-name").value;busy(true,"正在保存模型参考与整套参数…");const p=await api("/api/preset-save",{name,request});await refreshPresets(p.preset_id);notice("参数预设已保存，原排布坐标可从几何方案库恢复。载入预设后需重新确认供气模板。");}catch(e){notice(e.message,"error");}finally{busy(false);}});
  $("preset-export").addEventListener("click",()=>download("/preset-files/"+$("preset-select").value+".json","nozzle_preset.json"));
  $("preset-import").addEventListener("click",()=>$("preset-file").click());

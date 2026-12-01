@@ -24,6 +24,53 @@ class DomainValidationError(ValueError):
         self.issues = issues
 
 
+def _axial_issues(config, bounds):
+    """Explain the axial checks in the installed model's +Z frame."""
+    upstream = config["upstream_z_mm"]
+    chamber_start = config["chamber_start_z_mm"]
+    band_start = config["fuel_z_mm"] - config["fuel_half_band_mm"]
+    band_end = config["fuel_z_mm"] + config["fuel_half_band_mm"]
+    outlet = chamber_start + config["chamber_length_mm"]
+    model_start, model_end = bounds[0][2], bounds[1][2]
+    upstream_min = model_start - .01
+    outlet_min = max(0, model_end) + .1
+    issues = []
+    if not upstream_min <= upstream < 0:
+        issues.append(dict(
+            code='upstream_position', fields=['upstream_z_mm'],
+            message="空气入口截面需位于参考面上游，且不能早于当前金属模型的上游端；公共供气腔尚未接入。",
+            details=[
+                f"当前空气入口 Z = {upstream:.12g} mm。模型上游端 Z ≈ {model_start:.6g} mm，安装面 Z = 0 mm。",
+                f"含 0.01 mm 位置容差，要求 {upstream_min:.12g} mm ≤ 入口 Z < 0 mm。",
+            ],
+        ))
+    if not upstream < band_start < band_end < chamber_start <= 0:
+        details = [f"按当前中心和半宽计算，供氢带范围为 {band_start:.12g} 至 {band_end:.12g} mm。"]
+        if upstream >= band_start:
+            details.append(f"供氢带下界 {band_start:.12g} mm 必须大于空气入口 {upstream:.12g} mm。")
+        if band_start >= band_end:
+            details.append("供氢带上、下界过近，请检查中心与半宽的数值量级。")
+        if band_end >= chamber_start:
+            details.append(f"供氢带上界 {band_end:.12g} mm 必须小于公共腔起点 {chamber_start:.12g} mm。")
+        if chamber_start > 0:
+            details.append(f"公共腔起点 {chamber_start:.12g} mm 必须小于或等于安装面 0 mm。")
+        issues.append(dict(
+            code='inlet_order', fields=['upstream_z_mm', 'fuel_z_mm', 'fuel_half_band_mm', 'chamber_start_z_mm'],
+            message="供氢带需完整位于空气入口与公共腔起点之间，公共腔起点不晚于安装参考面。",
+            details=details,
+        ))
+    if outlet <= outlet_min:
+        issues.append(dict(
+            code='outlet_position', fields=['chamber_length_mm', 'chamber_start_z_mm'],
+            message="燃烧室出口需位于全部金属部件下游，请增加燃烧室长度。",
+            details=[
+                f"当前出口 Z = {outlet:.12g} mm，按公共腔起点加燃烧室长度计算。",
+                f"模型下游端 Z ≈ {model_end:.6g} mm。出口 Z 必须大于 {outlet_min:.12g} mm。",
+            ],
+        ))
+    return issues, outlet
+
+
 def normalize(request, scheme, model):
     if not isinstance(request, dict) or set(request) != FIELDS:
         raise ValueError("流体域参数缺失或包含未知字段，请刷新页面。")
@@ -65,17 +112,8 @@ def normalize(request, scheme, model):
     if config["chamber_radius_mm"] > 5000 or config["chamber_length_mm"] > 10000:
         issues.append(dict(code='chamber_size_limit', fields=['chamber_radius_mm', 'chamber_length_mm'],
                            message="燃烧室尺寸超过首版预算。"))
-    if config["upstream_z_mm"] >= 0 or config["upstream_z_mm"] < model["bounds_mm"][0][2]-.01:
-        issues.append(dict(code='upstream_position', fields=['upstream_z_mm'],
-                           message="空气入口截面需位于参考面上游，且不能早于当前金属模型的上游端；公共供气腔尚未接入。"))
-    if not (config["upstream_z_mm"] < config["fuel_z_mm"]-config["fuel_half_band_mm"] <
-            config["fuel_z_mm"]+config["fuel_half_band_mm"] < config["chamber_start_z_mm"] <= 0):
-        issues.append(dict(code='inlet_order', fields=['upstream_z_mm', 'fuel_z_mm', 'fuel_half_band_mm', 'chamber_start_z_mm'],
-                           message="供氢带需完整位于空气入口与公共腔起点之间，公共腔起点不晚于安装参考面。"))
-    outlet_z = config["chamber_start_z_mm"]+config["chamber_length_mm"]
-    if outlet_z <= max(0,model["bounds_mm"][1][2])+.1:
-        issues.append(dict(code='outlet_position', fields=['chamber_length_mm', 'chamber_start_z_mm'],
-                           message="燃烧室出口需位于全部金属部件下游，请增加燃烧室长度。"))
+    position_issues, outlet_z = _axial_issues(config, model["bounds_mm"])
+    issues.extend(position_issues)
     if config["passage_radius_mm"] > model["envelope_diameter_mm"]/2+1e-6:
         issues.append(dict(code='passage_radius', fields=['passage_radius_mm'],
                            message="内部流道截取半径不能超过模型整体包络半径。"))

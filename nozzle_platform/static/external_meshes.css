@@ -1,0 +1,187 @@
+/* 外部 Fluent 网格导入与边界对应面板（仅专业工作台显示） */
+.geometry-only #external-mesh-panel,
+.beginner-mode #external-mesh-panel {
+  display: none !important;
+}
+
+.external-mesh-panel {
+  background: #fff;
+  border: 1px solid #d8e5e5;
+  border-radius: 16px;
+  padding: 20px;
+  margin-bottom: 18px;
+}
+
+.external-mesh-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.external-mesh-heading h3 {
+  margin: 0 0 6px;
+}
+
+.external-mesh-heading p {
+  margin: 0;
+  color: #4f6466;
+  font-size: 13px;
+}
+
+.external-mesh-import-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 14px;
+}
+
+.external-mesh-import-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  margin: 0;
+  min-width: 0;
+}
+
+.external-mesh-import-grid input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.external-mesh-selector {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+
+.external-mesh-selector label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.external-mesh-selector select {
+  flex: 1;
+  min-width: 220px;
+}
+
+.external-mesh-status {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #214e52;
+}
+
+.external-mesh-status.is-error {
+  color: #9a4b27;
+}
+
+.external-mesh-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.external-mesh-card {
+  background: #f6fafa;
+  border: 1px solid #dce8e8;
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.external-mesh-card span {
+  display: block;
+  font-size: 12px;
+  color: #566b6d;
+}
+
+.external-mesh-card strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 15px;
+  color: #163033;
+  overflow-wrap: anywhere;
+}
+
+.external-mesh-card small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #566b6d;
+  overflow-wrap: anywhere;
+}
+
+.external-mesh-meta {
+  font-size: 13px;
+  color: #3e5558;
+  margin: 8px 0 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.external-mesh-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e0ebeb;
+  border-radius: 10px;
+}
+
+.external-mesh-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 640px;
+}
+
+.external-mesh-table-wrap th,
+.external-mesh-table-wrap td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #ebf2f2;
+  text-align: left;
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.external-mesh-table-wrap select,
+.external-mesh-table-wrap input[type="text"] {
+  width: 100%;
+  min-width: 110px;
+  box-sizing: border-box;
+}
+
+.external-mesh-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.external-mesh-scope {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #5d7072;
+}
+
+@media (max-width: 900px) {
+  .external-mesh-import-grid {
+    grid-template-columns: 1fr;
+  }
+  .external-mesh-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .external-mesh-panel {
+    padding: 14px;
+  }
+  .external-mesh-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}

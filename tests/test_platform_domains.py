@@ -43,6 +43,34 @@ def test_multiple_domain_constraints_report_fields_and_preserve_first_error():
     assert all(row['fields'] and set(row['fields'])<=set(request) for row in issues)
     assert request==original
 
+def test_axial_diagnostics_describe_installed_model_limits_and_each_violated_comparison(stores):
+    models,_,scheme,_=stores
+    model=models.get(scheme['model']['model_id'])
+    with pytest.raises(DomainValidationError) as captured:
+        normalize(config(scheme,upstream_z_mm=2,fuel_z_mm=2,chamber_start_z_mm=1,chamber_length_mm=1),scheme,model)
+    details={issue['code']:issue['details'] for issue in captured.value.issues}
+    assert any('Z = 2 mm' in line and 'Z ≈ -28 mm' in line for line in details['upstream_position'])
+    assert any('-28.01 mm ≤ 入口 Z < 0 mm' in line for line in details['upstream_position'])
+    assert details['inlet_order']==[
+        '按当前中心和半宽计算，供氢带范围为 1.5 至 2.5 mm。',
+        '供氢带下界 1.5 mm 必须大于空气入口 2 mm。',
+        '供氢带上界 2.5 mm 必须小于公共腔起点 1 mm。',
+        '公共腔起点 1 mm 必须小于或等于安装面 0 mm。',
+    ]
+    assert any('出口 Z 必须大于 4.1 mm' in line for line in details['outlet_position'])
+
+
+def test_axial_limits_keep_existing_tolerance_and_strict_boundary(stores):
+    models,_,scheme,_=stores
+    model=models.get(scheme['model']['model_id'])
+    assert normalize(config(scheme,upstream_z_mm=-28.01),scheme,model)['upstream_z_mm']==-28.01
+    with pytest.raises(DomainValidationError) as captured:
+        normalize(config(scheme,upstream_z_mm=-28.010001,fuel_z_mm=-2),scheme,model)
+    codes={issue['code'] for issue in captured.value.issues}
+    assert codes=={'upstream_position','inlet_order'}
+    details=next(issue['details'] for issue in captured.value.issues if issue['code']=='inlet_order')
+    assert len(details)==2 and '上界 -1.5 mm 必须小于公共腔起点 -1.5 mm' in details[1]
+
 @pytest.mark.parametrize('radius',[5001,1e308])
 def test_oversized_domain_radius_is_rejected_without_constructing_boundary(radius):
     from nozzle_platform.design import generate

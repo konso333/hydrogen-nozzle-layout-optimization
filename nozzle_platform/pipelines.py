@@ -14,7 +14,7 @@ import zipfile
 
 from nozzle_platform.workflows import normalize_mesh,normalize_flow,save,sha256,ROOT,IMPLEMENTATION
 from nozzle_platform.domains import FIELDS as DOMAIN_FIELDS,normalize as normalize_domain
-from nozzle_platform.design import layout_svg
+from nozzle_platform.design import generate, layout_svg
 from validation import require_count,require_finite
 from nozzle_platform.mesh_reuse import compatibility as mesh_compatibility
 from nozzle_platform.geometry_records import verify_scheme
@@ -139,15 +139,16 @@ class PipelineStore:
         if not source.is_file() or sha256(source)!=model['source_id']:raise ValueError('当前模型文件缺失或哈希改变，请重新导入。')
         rows=[]
         for i,case in enumerate(config['cases'],1):
-            row=dict(index=i,**case,parameters_valid=False,geometry_verified=False)
+            row=dict(index=i,**case,parameters_valid=False,geometry_verified=False,
+                     coordinates_preserved=i==1 and selected is not None)
             try:
-                scheme=selected if i==1 and selected is not None else self.designs.create(dict(config['design'],**case))
+                scheme=selected if i==1 and selected is not None else generate(dict(config['design'],**case),model)
                 if not scheme['feasible']:raise ValueError(scheme['message'])
                 normalize_domain(dict(config['domain'],scheme_id=scheme['scheme_id']),scheme,model)
                 row.update(parameters_valid=True,message='阵列包络及腔体／入口参数检查通过；实际流道与入口数量将在 CAD 阶段核查。',
                     expected_oxidizer_ports=case['N']*config['domain']['oxidizer_ports_per_nozzle'],
                     expected_fuel_ports=case['N']*config['domain']['fuel_ports_per_nozzle'])
-                row.update(scheme_id=scheme['scheme_id'],coordinates_preserved=i==1 and selected is not None)
+                row['scheme_id']=scheme['scheme_id']
                 if row['coordinates_preserved']:row['message']='已按保存坐标核对阵列与腔体参数；实际流道与入口数量将在 CAD 阶段核查。'
             except (ValueError,TypeError,KeyError) as error:
                 row['message']=str(error)
@@ -169,6 +170,13 @@ class PipelineStore:
         # Internal file paths never enter HTTP responses.
         record['files']=[dict(name=n,sha256=v['sha256'],bytes=v['bytes'],url='/pipeline-files/'+key+'/'+n) for n,v in record['files'].items()]
         return record
+
+    def start_reviewed(self, request):
+        """Check the submitted snapshot again before reserving a run."""
+        review = self.preflight(request)
+        if not review['ready_for_cad']:
+            return dict(started=False, review=review)
+        return dict(started=True, task=self.start(request))
 
     def file(self,key,name):
         if key not in self.folders:raise ValueError('找不到运行记录。')
@@ -424,6 +432,9 @@ class PipelineStore:
                     flow,source=self.workflows.get_result(flow['result_id'],domain['domain_id'],scheme['scheme_id'],'flow')
                     for n,d in flow['artifact_sha256'].items():
                         self.add_file(state,source/n,name+'_'+n,d)
+                    report = source/'report.json'
+                    if row['physical_model']=='air-isothermal-v1' and report.is_file():
+                        self.add_file(state,report,name+'_flow_report.json')
                     if flow_config.get('species_solver_control')=='strict-absolute':
                         from nozzle_platform.restart_check import run_native,message,journal,RestartCleanupError
                         self.check(state,cancel);self.resources();self.stage(state,row,'flow','running','保存场已检查，正在零迭代重读；不追加求解')
@@ -587,3 +598,43 @@ class PipelineStore:
         model=self.designs.models.load(source['source_id'],axis=ref['axis'],origin=origin)
         if model['model_id']!=ref['model_id']:raise ValueError('历史模型参考坐标未能精确恢复，仍可下载原始装配与查看保存场图。')
         return dict(source=source,models=self.designs.models.catalog(),model=model)
+
+    def restore_configuration(self, key):
+        """Reopen the checked input snapshot of a finished or interrupted run."""
+        with self.workflows.lock:
+            if self.workflows.active or self.workflows.reservation:
+                raise ValueError('本机任务正在运行，请结束后再恢复历史配置。')
+        task = self.status(key)
+        if task['status'] in ('queued', 'running'):
+            raise ValueError('请等待任务结束后再恢复配置。')
+        members = {item['name'] for item in task['files']}
+        if not {'request.json', 'single_nozzle.step', 'case1_scheme.json'} <= members:
+            raise ValueError('该运行未留下完整的请求、模型和方案 1 坐标。')
+        saved = json.loads(self.file(key, 'request.json').read_text(encoding='utf-8'))
+        if not isinstance(saved, dict) or saved != task['config']:
+            raise ValueError('运行请求与历史记录不一致。')
+        request = {name: value for name, value in saved.items() if name != 'cases'}
+        config = normalize(request)
+        scheme = json.loads(self.file(key, 'case1_scheme.json').read_text(encoding='utf-8'))
+        verify_scheme(scheme)
+        first = task['cases'][0] if task['cases'] else {}
+        ref = task.get('model_reference') or {}
+        if (first.get('scheme_id') != scheme['scheme_id'] or scheme['request'] != config['design']
+                or request.get('selected_scheme_id', scheme['scheme_id']) != scheme['scheme_id']
+                or scheme['model'].get('source_id') != ref.get('source_id')
+                or config['design']['model_id'] != ref.get('model_id')):
+            raise ValueError('方案 1、原模型或运行请求的引用不一致。')
+        restored = self.restore_source(key)
+        model = restored['model']
+        archived_volume = scheme['model'].get('volume_mm3')
+        if archived_volume is not None and not math.isclose(
+                model['volume_mm3'], archived_volume, rel_tol=1e-8, abs_tol=1e-8):
+            raise ValueError('恢复模型的体积与历史排布不一致。')
+        for field in ('origin_input_mm', 'model_engine', 'axis', 'name', 'source_unit'):
+            if field not in scheme['model'] and field in model:
+                scheme['model'][field] = model[field]
+        config['selected_scheme_id'] = scheme['scheme_id']
+        self.selected_geometry(config, snapshot=scheme)
+        config.pop('cases')
+        config['domain']['template_confirmed'] = False
+        return dict(restored, scheme=scheme, request=config, job_id=key)

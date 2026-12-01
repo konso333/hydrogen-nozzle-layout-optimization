@@ -17,6 +17,8 @@ from nozzle_platform.review_reports import ReviewStore
 from nozzle_platform.pipelines import PipelineStore
 from nozzle_platform.presets import PresetStore
 from nozzle_platform.geometry_library import GeometryLibrary
+from nozzle_platform.projects import ProjectStore
+from nozzle_platform.external_meshes import ExternalMeshStore
 
 
 STATIC = Path(__file__).with_name("static")
@@ -37,6 +39,8 @@ class PlatformServer(ThreadingHTTPServer):
         self.models = ModelStore(Path(root) / "models", archive=archive, gmsh_path=gmsh_path)
         self.designs = DesignStore(Path(root) / "designs", self.models)
         self.geometry_library=GeometryLibrary(Path(root)/'geometry_library',self.designs)
+        self.projects=ProjectStore(Path(root)/'projects',self.geometry_library)
+        self.external_meshes=ExternalMeshStore(Path(root)/'external_meshes')
         self.domains = DomainStore(Path(root) / "domains", self.models, self.designs)
         self.workflows = WorkflowStore(Path(root) / "workflows", self.domains, fluent=fluent)
         self.reviews = ReviewStore(Path(root) / 'verification_reports')
@@ -88,6 +92,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "仅接受本机访问。"}, 403)
         path = urlsplit(self.path).path
         if path=='/api/geometry-library':return self.json(self.server.geometry_library.catalog())
+        if path=='/api/projects':return self.json(self.server.projects.catalog())
+        if path=='/api/external-meshes':return self.json({'entries':self.server.external_meshes.catalog()})
+        if path.startswith('/api/external-meshes/'):
+            try:return self.json(self.server.external_meshes.get(path.removeprefix('/api/external-meshes/')))
+            except (ValueError,OSError,KeyError,TypeError) as error:return self.json({'error':str(error)},404)
         if path.startswith('/geometry-library-files/'):
             try:
                 parts=path.removeprefix('/geometry-library-files/').split('/')
@@ -104,6 +113,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(file,'application/json; charset=utf-8',attachment='nozzle_preset_'+name)
             except (OSError,ValueError,KeyError,TypeError) as error:return self.json({'error':str(error)},404)
         if path=='/api/pipelines':return self.json({'tasks':self.server.pipelines.catalog()})
+        if path.startswith('/api/pipeline-air-checks/'):
+            try:
+                from nozzle_platform.pipeline_air_checks import load
+                key, index = path.removeprefix('/api/pipeline-air-checks/').split('/')
+                return self.json(load(self.server.pipelines, key, index))
+            except (ValueError, OSError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as error:
+                return self.json({'error':str(error)},404)
         if path.startswith('/api/pipelines/'):
             try:return self.json(self.server.pipelines.status(path.removeprefix('/api/pipelines/')))
             except ValueError as error:return self.json({'error':str(error)},404)
@@ -150,6 +166,8 @@ class Handler(BaseHTTPRequestHandler):
                  "/domain.js":"domain.js","/domain.css":"domain.css",'/simulation.js':'simulation.js','/simulation.css':'simulation.css',
                  '/study.js':'study.js','/pipeline.js':'pipeline.js','/pipeline.css':'pipeline.css','/validation.html':'validation.html','/validation.js':'validation.js','/validation.css':'validation.css'}
         files.update({'/presets.js':'presets.js','/presets.css':'presets.css'})
+        files.update({'/projects.js':'projects.js'})
+        files.update({'/external_meshes.js':'external_meshes.js','/external_meshes.css':'external_meshes.css'})
         files.update({'/design_assist.js':'design_assist.js','/design_assist.css':'design_assist.css'})
         files.update({'/geometry_workspace.js':'geometry_workspace.js','/geometry_workspace.css':'geometry_workspace.css'})
         files.update({'/beginner.js':'beginner.js','/beginner.css':'beginner.css'})
@@ -173,13 +191,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/import":
                 name = unquote(self.headers.get("X-Filename", "model.step")).replace("\\", "/").rsplit("/", 1)[-1]
                 return self.json(self.server.models.add_source(name, raw))
-            if path == '/api/geometry-library-import':
+            if path in ('/api/geometry-library-import', '/api/project-import'):
                 if self.headers.get_content_type()!='application/zip':
-                    raise ValueError('请上传几何记录 ZIP。')
+                    raise ValueError('请上传平台导出的 ZIP 文件。')
                 with self.server.workflows.lock:
                     if self.server.workflows.active or self.server.workflows.reservation:
                         raise ValueError('本机计算运行时不导入其他模型，请先结束当前任务。')
-                return self.json(self.server.geometry_library.import_package(raw))
+                store = self.server.projects if path == '/api/project-import' else self.server.geometry_library
+                return self.json(store.import_package(raw))
             if self.headers.get_content_type() != "application/json":
                 raise ValueError("请求必须使用 JSON。")
             def reject(value):
@@ -215,16 +234,44 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(self.server.geometry_library.load(data['entry_id']))
                 return self.json(self.server.geometry_library.export(data['entry_id']))
             if path=='/api/pipeline':return self.json(self.server.pipelines.start(data),202)
+            if path=='/api/pipeline-reviewed':
+                result=self.server.pipelines.start_reviewed(data)
+                return self.json(result,202 if result['started'] else 200)
             if path=='/api/pipeline-from-mesh':
                 if 'job_id' not in data or set(data)-{'job_id','iterations'}:raise ValueError('网格复用仅接受原任务编号及可选的减少步数上限，物理参数沿用快照。')
                 return self.json(self.server.pipelines.start_from_mesh(data['job_id'],iterations=data.get('iterations')),202)
             if path=='/api/pipeline-export':return self.json(self.server.pipelines.export(data.get('job_id')))
             if path=='/api/pipeline-source':return self.json(self.server.pipelines.restore_source(data.get('job_id')))
+            if path=='/api/pipeline-restore':
+                if set(data)!={'job_id'}:raise ValueError('请提供一个运行编号。')
+                return self.json(self.server.pipelines.restore_configuration(data['job_id']))
             if path=='/api/pipeline-check':return self.json(self.server.pipelines.preflight(data))
-            if path in ('/api/preset-save','/api/preset-load','/api/preset-import'):
+            if path=='/api/project-export':
+                if set(data)!={'project_id'}:raise ValueError('请提供工程编号。')
+                return self.json(self.server.projects.export(data['project_id']))
+            if path in ('/api/external-mesh-import','/api/external-mesh-mapping'):
+                with self.server.workflows.lock:
+                    if self.server.workflows.active or self.server.workflows.reservation:
+                        raise ValueError('本机任务运行时已锁定，请结束后再导入外部网格或更新边界对应。')
+                if path=='/api/external-mesh-import':
+                    if set(data)-{'path','name','notes'} or 'path' not in data:
+                        raise ValueError('外部网格导入仅接受 path 及可选的 name、notes。')
+                    return self.json(self.server.external_meshes.import_file(data['path'],name=data.get('name'),notes=data.get('notes')))
+                if set(data)-{'mesh_id','mappings','notes'} or 'mesh_id' not in data or 'mappings' not in data:
+                    raise ValueError('边界对应保存仅接受 mesh_id、mappings 及可选的 notes。')
+                return self.json(self.server.external_meshes.save_mapping(data['mesh_id'],data['mappings'],notes=data.get('notes')))
+            if path in ('/api/project-save','/api/project-load'):
+                with self.server.workflows.lock:
+                    if self.server.workflows.active or self.server.workflows.reservation:
+                        raise ValueError('本机任务运行时配置已锁定，请结束后再保存或恢复工程。')
+                if path=='/api/project-save':return self.json(self.server.projects.save(data))
+                if set(data)!={'project_id'}:raise ValueError('请提供工程编号。')
+                return self.json(self.server.projects.load(data['project_id']))
+            if path in ('/api/preset-save','/api/preset-load','/api/preset-import','/api/preset-apply-to-scheme'):
                 with self.server.workflows.lock:
                     if self.server.workflows.active or self.server.workflows.reservation:raise ValueError('本机任务运行时参数已锁定，请结束后再载入或保存其他预设。')
                 if path=='/api/preset-import':return self.json(self.server.presets.import_settings(data))
+                if path=='/api/preset-apply-to-scheme':return self.json(self.server.presets.apply_to_scheme(data,self.server.designs))
                 if path=='/api/preset-save':
                     if set(data)!={'name','request'}:raise ValueError('请提供预设名称和完整参数。')
                     return self.json(self.server.presets.store(data['name'],data['request']))

@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 import copy
 import pytest
-from tests.test_pipelines import store,request
+from tests.test_pipelines import store,request,selected_request
 
 
 def resources(monkeypatch,memory=6):
@@ -17,6 +17,7 @@ def test_preflight_parameter_checks_report_pending_geometry_and_runtime(store,mo
     assert result['cases'][0]['expected_fuel_ports']==144
     assert result['cases'][0]['geometry_verified'] is False and not result['scientific_eligible']
     assert result['pending_checks'] and not store.workflows.calls and not store.folders
+    assert not store.designs.schemes
 
 
 def test_unconfirmed_loaded_preset_can_be_checked_but_remains_unconfirmed(store,monkeypatch):
@@ -35,3 +36,34 @@ def test_preflight_explains_resource_or_geometry_failures_without_solving(store,
     if fault=='memory':assert not result['resources']['ready']
     else:assert not result['cases'][0]['parameters_valid'] and result['cases'][0]['message']
     assert not store.workflows.calls
+
+
+@pytest.mark.parametrize('failure',['case','memory','confirmation'])
+def test_reviewed_submission_blocks_before_job_creation(store,monkeypatch,failure):
+    resources(monkeypatch)
+    config=request()
+    assert store.preflight(config)['ready_for_cad']
+    if failure=='memory':
+        resources(monkeypatch,memory=3.9)
+    elif failure=='case':
+        config['domain']['chamber_radius_mm']=10
+    else:
+        config['domain']['template_confirmed']=False
+    result=store.start_reviewed(config)
+    assert result['started'] is False and not result['review']['ready_for_cad']
+    assert not store.folders and not store.workflows.calls and store.workflows.reservation is None
+
+
+def test_reviewed_submission_passes_original_selected_snapshot(store,monkeypatch):
+    resources(monkeypatch)
+    config,scheme=selected_request(store)
+    before=copy.deepcopy(config)
+    captured=[]
+    def enqueue(request):
+        captured.append(request)
+        return {'job_id':'synthetic'}
+    monkeypatch.setattr(store,'start',enqueue)
+    result=store.start_reviewed(config)
+    assert result=={'started':True,'task':{'job_id':'synthetic'}}
+    assert captured==[before] and config==before
+    assert store.designs.get(scheme['scheme_id'])==scheme and not store.workflows.calls

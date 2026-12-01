@@ -90,9 +90,11 @@ class GeometryLibrary:
 
     def import_package(self,raw):
         from nozzle_platform.geometry_import import read_package
+        return self.import_files(*read_package(raw))
+
+    def import_files(self,files,entry,scheme):
         from nozzle_platform.models import ModelStore
         from nozzle_platform.design import DesignStore
-        files,entry,scheme=read_package(raw)
         try:
             verify_scheme(scheme)
             ref=scheme['model'];key=entry['entry_id']
@@ -142,11 +144,15 @@ class GeometryLibrary:
         if name not in FILES|{'entry.json'}:raise ValueError('几何库文件不可用。')
         self.read(key);return self.folder(key)/name
 
-    def export(self,key):
+    def package_files(self,key):
         entry,scheme=self.read(key);_,source=self.reference(scheme)
         files={name:(self.folder(key)/name).read_bytes() for name in sorted(FILES|{'entry.json'})}
         files['single_nozzle.step']=source.read_bytes()
         files['README.txt']='几何方案库导出\n只包含原单喷嘴 STEP、安装参考坐标、排布与坐标，不含流体域、网格或CFD结果。\n按scheme.json中的原轴线和origin_input_mm恢复模型；完整装配STEP需载入方案后单独导出。\n有限规则构造不保证全局最优；历史坐标未经当前算法重新生成。\n'.encode('utf-8')
+        return files
+
+    def export(self,key):
+        files=self.package_files(key)
         manifest={name:hashlib.sha256(raw).hexdigest() for name,raw in files.items()}
         directory=self.root/'downloads';directory.mkdir(exist_ok=True);token=uuid.uuid4().hex;path=directory/(token+'.zip')
         with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:

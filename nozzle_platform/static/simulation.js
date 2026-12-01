@@ -81,15 +81,15 @@ function displayFlow(flow){
   if(!flow.gpu_validation_only)displayConvergence(flow.convergence_assessment);
   displayQualityHistory(flow);drawResiduals(flow.history);availability();
 }
-function displayConvergence(report){
+function displayConvergence(report,note=$("convergence-note"),rows=$("convergence-checks")){
   const labels={relative_mass_imbalance:"质量相对不平衡",h2_relative_convective_imbalance:"氢气对流不平衡",relative_pressure_drop_change:"相邻批次压降变化",outlet_profile_relative_drift:"出口共同采样场迭代漂移",interior_profile_relative_drift:"内部截面采样场迭代漂移"};
-  $("convergence-note").textContent=`至少 ${report.minimum_iterations} 步：${report.minimum_iterations_met?"已满足":"未满足"}；连续 ${report.required_consecutive_blocks} 个完整批次通过：${report.sustained_checks_met?"已满足":"未满足"}。残差检查使用批次内全部 25 步的最大值。`;
-  $("convergence-checks").replaceChildren();
+  note.textContent=`至少 ${report.minimum_iterations} 步：${report.minimum_iterations_met?"已满足":"未满足"}。连续通过 ${report.consecutive_passing_blocks} / ${report.required_consecutive_blocks} 个完整批次。残差为最后一批的逐步最大值。`;
+  rows.replaceChildren();
   for(const check of report.checks){
     const residual=check.name.startsWith("residual:"),label=residual?check.name.slice(9)+" 缩放残差":labels[check.name];
     const value=check.value===null?"等待下一批":residual?check.value.toExponential(3):fmt(check.value*100,5)+"%";
     const limit=(check.inclusive?"≤ ":"< ")+(residual?check.limit.toExponential(0):fmt(check.limit*100,5)+"%");
-    const row=document.createElement("tr");for(const text of [label,value,limit,check.passed?"通过":"未通过"]){const cell=document.createElement("td");cell.textContent=text;row.append(cell);}row.lastChild.className=check.passed?"check-passed":"check-pending";$("convergence-checks").append(row);
+    const row=document.createElement("tr");for(const text of [label,value,limit,check.passed?"通过":"未通过"]){const cell=document.createElement("td");cell.textContent=text;row.append(cell);}row.lastChild.className=check.passed?"check-passed":"check-pending";rows.append(row);
   }
 }
 function displayQualityHistory(flow){

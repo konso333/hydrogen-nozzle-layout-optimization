@@ -108,3 +108,56 @@ def test_builtin_is_not_offered_for_a_different_model(tmp_path):
     m=models(tmp_path/'models');m.add_source('other.step',RAW)
     store=PresetStore(tmp_path/'presets',m,builtin=Path(__file__).parents[1]/'examples/b0_coldflow_preset.json')
     assert store.catalog()==[]
+
+
+def apply_fixture(tmp_path,*,origin=None,basis='single'):
+    from nozzle_platform.design import DesignStore
+    m=models(tmp_path/'models');source=m.add_source('fixture.step',RAW)
+    model=m.load(source['source_id'],axis='y',origin=origin)
+    config=request();config['design']['model_id']=model['model_id'];config['design']['N']=1
+    config['comparison']=dict(basis=basis,cases=[] if basis=='single' else [dict(N=2,family='honeycomb')],fuel_lhv_MJ_kg=120.)
+    if basis=='same-heat':config['comparison']['fuel_heat_input_kW']=.1
+    store=PresetStore(tmp_path/'presets',m);record=store.store('单喷嘴起步工况',config)
+    designs=DesignStore(tmp_path/'designs',m)
+    scheme=designs.create(dict(config['design'],N=11,radius_mm=60))
+    assert scheme['feasible']
+    payload=dict(preset_id=record['preset_id'],scheme_id=scheme['scheme_id'],current_design=copy.deepcopy(scheme['request']))
+    return store,designs,m,record,scheme,payload
+
+
+@pytest.mark.parametrize('origin',[None,[0,0,0],[0.,0.,0.]])
+@pytest.mark.parametrize('basis',['single','same-area','same-heat'])
+def test_apply_profile_preserves_exact_scheme_and_uses_explicit_single_mode(tmp_path,origin,basis):
+    store,designs,m,record,scheme,payload=apply_fixture(tmp_path,origin=origin,basis=basis)
+    original=copy.deepcopy(scheme);profile=store.read(record['preset_id']);calls=len(m.calls)
+    result=store.apply_to_scheme(payload,designs)
+    assert result['request']['design']==original['request']
+    assert result['request']['selected_scheme_id']==original['scheme_id']
+    assert result['request']['comparison']==dict(basis='single',cases=[],fuel_lhv_MJ_kg=120.)
+    assert result['request']['domain']['template_confirmed'] is False
+    for group in ('domain','mesh','flow','section'):assert result['request'][group]==profile['request'][group]
+    assert designs.get(scheme['scheme_id'])==original and store.read(record['preset_id'])==profile
+    assert result['coordinates_preserved'] and result['solver_started'] is False and len(m.calls)==calls
+    assert result['preset']['model_id']==scheme['request']['model_id']
+
+
+@pytest.mark.parametrize('fault',['stale','unknown','missing','source','preset_source','preset_json','reference','integer_origin','too_many','scheme'])
+def test_apply_failure_preserves_scheme_and_does_not_load_cad(tmp_path,fault):
+    store,designs,m,record,scheme,payload=apply_fixture(tmp_path,origin=[0.,0.,0.])
+    if fault=='stale':payload['current_design']['N']=10
+    elif fault=='unknown':payload['unknown']=1
+    elif fault=='missing':payload.pop('current_design')
+    elif fault=='source':(m.root/(scheme['model']['source_id']+'.step')).write_bytes(b'broken')
+    elif fault=='preset_source':(store._folder(record['preset_id'])/'single_nozzle.step').write_bytes(b'broken')
+    elif fault=='preset_json':(store._folder(record['preset_id'])/'preset.json').write_text('{}',encoding='utf-8')
+    elif fault in ('reference','integer_origin'):
+        alt=m.load(scheme['model']['source_id'],axis='z' if fault=='reference' else 'y',origin=[0,0,0] if fault=='integer_origin' else [0.,0.,0.])
+        config=request();config['design']['model_id']=alt['model_id']
+        payload['preset_id']=store.store('其他参考点',config)['preset_id']
+    elif fault=='too_many':
+        other=designs.create(dict(scheme['request'],N=26,radius_mm=120));assert other['feasible']
+        payload['scheme_id']=other['scheme_id'];payload['current_design']=other['request']
+    else:payload['scheme_id']='0'*64
+    before=copy.deepcopy(designs.schemes);calls=len(m.calls)
+    with pytest.raises(ValueError):store.apply_to_scheme(payload,designs)
+    assert designs.schemes==before and len(m.calls)==calls

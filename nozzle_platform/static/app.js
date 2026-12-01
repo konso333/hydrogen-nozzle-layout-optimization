@@ -19,6 +19,7 @@ function availability(){
   $("rotation").disabled=state.busy||$("spacing-mode").value!=="manual";
   $("spacing").disabled=state.busy||$("spacing-mode").value!=="manual"||!["rectangular","honeycomb"].includes($("family").value);
   geometryAvailability();
+  projectAvailability();
   beginnerAvailability();
 }
 function busy(on,text="处理中…"){state.busy=on;$("busy-overlay").hidden=!on;$("busy-text").textContent=text;availability();}
@@ -37,6 +38,7 @@ function setSourceReference(){
   ["origin-x","origin-y","origin-z"].forEach((id,i)=>{$(id).value=source?.default_origin_mm?.[i]??"";});
 }
 function invalidate(message=false){
+  invalidateProjectAddress();
   if(!state.beginner&&new URLSearchParams(location.search).has("entry")){
     const address=new URL(location.href);address.searchParams.delete("entry");history.replaceState(null,"",address);
   }
@@ -104,6 +106,7 @@ function planSvg(scheme){
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-size} ${-size} ${size*2} ${size*2}"><g fill="none" stroke="#7b9a9e" stroke-width="${R/200}">${boundary}</g><g stroke-width="${R/220}">${circles}</g></svg>`;
 }
 function display(scheme){
+  if(projectState.current&&state.scheme?.scheme_id!==scheme.scheme_id)invalidateProjectAddress();
   state.scheme=scheme;state.selectedGeometry=null;const summary=scheme.summary;
   $("metric-count").textContent=summary.nozzle_count;$("metric-spacing").textContent=fmt(summary.minimum_center_distance_mm);
   $("metric-gap").textContent=fmt(summary.minimum_edge_gap_mm);$("metric-wall").textContent=fmt(summary.minimum_wall_clearance_mm);
@@ -179,12 +182,14 @@ $("save-image").addEventListener("click",()=>{
 });
 async function init(){
   initializeBeginner();
-  try{state.viewer=new NozzleViewer($("viewer"));}catch(error){notice(error.message,"error");if(!state.geometryOnly&&!new URLSearchParams(location.search).has("entry"))return;$("view-3d").hidden=true;$("reset-view").hidden=true;switchView("plan");}
+  try{state.viewer=new NozzleViewer($("viewer"));}catch(error){notice(error.message,"error");if(!state.geometryOnly&&!new URLSearchParams(location.search).has("entry")&&!new URLSearchParams(location.search).has("project"))return;$("view-3d").hidden=true;$("reset-view").hidden=true;switchView("plan");}
   initializeDomains();
   initializeSimulation();
   initializePipeline();
   initializePresets();
   initializeGeometryWorkspace();
+  initializeProjects();
+  initializeExternalMeshes();
   try{
     const response=await fetch("/api/bootstrap"),data=await response.json();
     state.sources=data.models;$("solver-capability").textContent=data.workflow.note;state.fluentAvailable=data.workflow.fluent_available;
@@ -192,7 +197,12 @@ async function init(){
     sourceOptions();setSourceReference();
     if(state.beginner){await startBeginner(data.geometry_limits);return;}
     const entry=new URLSearchParams(location.search).get("entry");
-    if(entry){
+    const project=new URLSearchParams(location.search).get("project");
+    if(!state.geometryOnly)await refreshProjects();
+    if(!state.geometryOnly)await refreshExternalMeshes();
+    if(project&&!state.geometryOnly){
+      await refreshPresets();await refreshGeometryLibrary();await loadProject(project);
+    }else if(entry){
       await refreshPresets();await refreshGeometryLibrary();
       const restored=await loadGeometryEntry(entry);
       if(restored)$("viewport").scrollIntoView({block:"center"});
@@ -202,5 +212,6 @@ async function init(){
       if(!state.geometryOnly)await refreshPipelineHistory();
     }
   }catch(error){notice(error.message,"error");if(state.beginner)beginnerStatus("无法连接本机平台。请刷新网页重试。","error");}
+  finally{projectState.ready=true;projectAvailability();}
 }
 init();

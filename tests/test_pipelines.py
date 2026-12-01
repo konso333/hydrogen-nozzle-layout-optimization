@@ -121,6 +121,7 @@ def test_preflight_collects_domain_issues_without_running_or_changing_selected_g
                             fuel_z_mm=1,passage_radius_mm=11,template_confirmed=False)
     checked=store.preflight(config)
     assert not checked['parameters_valid'] and not checked['template_confirmed']
+    assert checked['cases'][0]['coordinates_preserved']
     issues=checked['cases'][0]['issues']
     assert {row['code'] for row in issues}=={'upstream_position','inlet_order','outlet_position',
                                            'passage_radius','chamber_envelope','passage_overlap'}
@@ -342,3 +343,48 @@ def test_restore_model_source_preserves_axis_and_origin_mode(store,tmp_path,monk
     assert restored['source']['default_origin_mm']==origin
     assert json.dumps(restored['source']['default_origin_mm'])==json.dumps(origin)
     assert restored['model']['model_id']==model_id
+
+
+@pytest.mark.parametrize('use_selected',[True,False])
+def test_restore_configuration_preserves_original_request_and_saved_coordinates(store,monkeypatch,use_selected):
+    config=selected_request(store)[0] if use_selected else request()
+    config['comparison'].update(basis='same-area',cases=[dict(N=3,family='honeycomb')])
+    config['section']=dict(axis='x',position_mm=1.75)
+    task=finished(store,config);key=task['job_id']
+    before=store.workflows.status(key)
+    scheme=json.loads(store.file(key,'case1_scheme.json').read_text(encoding='utf-8'))
+    model=store.designs.models.get(config['design']['model_id'])
+    monkeypatch.setattr(store,'restore_source',lambda key:dict(model=model,models=[]))
+    with store.designs.lock:store.designs.schemes.clear()
+    calls=list(store.workflows.calls)
+    restored=store.restore_configuration(key)
+    assert restored['scheme']==scheme and restored['request']['selected_scheme_id']==scheme['scheme_id']
+    assert restored['request']['comparison']==before['config']['comparison']
+    assert restored['request']['section']==config['section']
+    assert not restored['request']['domain']['template_confirmed']
+    assert store.designs.get(scheme['scheme_id'])==scheme
+    assert store.workflows.status(key)==before and store.workflows.calls==calls
+
+
+@pytest.mark.parametrize('fault',['request_hash','scheme_hash','request_binding','scheme_binding','missing','running','busy'])
+def test_restore_configuration_rejects_unverified_history_before_loading_model(store,monkeypatch,fault):
+    task=finished(store,request());key=task['job_id']
+    archived=store.workflows.status(key)
+    if fault in ('request_hash','scheme_hash'):
+        name='request.json' if fault=='request_hash' else 'case1_scheme.json'
+        store.file(key,name).write_text('{}',encoding='utf-8')
+    elif fault=='request_binding':
+        archived['config']['section']['position_mm']=2
+    elif fault=='scheme_binding':
+        archived['cases'][0]['scheme_id']='0'*64
+    elif fault=='missing':
+        archived['files'].pop('case1_scheme.json')
+    elif fault=='running':
+        archived['status']='running'
+    else:
+        store.workflows.reservation='synthetic'
+    store.publish(archived)
+    def unexpected(*args):
+        pytest.fail('A rejected history must not load a model')
+    monkeypatch.setattr(store,'restore_source',unexpected)
+    with pytest.raises(ValueError):store.restore_configuration(key)
